@@ -1,0 +1,75 @@
+{
+  "source_file": "ETOPO_2022_v1_60s_N90W180_surface.tif",
+  "source_sha256": "9d27d4b8ea8e76977e2988bca667d7c8fa68b927355feffcddd6b4875a7fd08e",
+  "source_shape": [
+    10800,
+    21600
+  ],
+  "source_origin_lonlat": [
+    -180.0,
+    90.0
+  ],
+  "source_step_deg": [
+    0.016666666666666666,
+    0.016666666666666666
+  ],
+  "output": "height_2048x1024.png",
+  "output_shape": [
+    1024,
+    2048
+  ],
+  "encoding": {
+    "range_m": [
+      -11000.0,
+      9000.0
+    ],
+    "q16": "R*256+G",
+    "formula": "h = min + q/65535*(max-min)",
+    "step_m": 0.305
+  },
+  "uv_convention": "u=(lon+180)/360, v=(90-lat)/180, row 0 = north",
+  "stats_m": {
+    "min": -9972.5,
+    "max": 6245.6,
+    "land_fraction": 0.341
+  },
+  "checks": {
+    "Everest": {
+      "lat": 27.9881,
+      "lon": 86.925,
+      "u": 0.741458,
+      "v": 0.344511,
+      "texel": [
+        1518,
+        352
+      ],
+      "texture_m": 6196.0,
+      "source_cell_m": 8157.4
+    },
+    "Baekdusan": {
+      "lat": 42.0063,
+      "lon": 128.0567,
+      "u": 0.855713,
+      "v": 0.266632,
+      "texel": [
+        1752,
+        273
+      ],
+      "texture_m": 1828.6,
+      "source_cell_m": 2188.6
+    },
+    "Challenger Deep": {
+      "lat": 11.3733,
+      "lon": 142.5917,
+      "u": 0.896088,
+      "v": 0.436815,
+      "texel": [
+        1835,
+        447
+      ],
+      "texture_m": -9500.3,
+      "source_cell_m": -10460.0
+    }
+  },
+  "citation": "NOAA NCEI (2022): ETOPO 2022 Global Relief Model. DOI 10.25921/fd45-gt74"
+}

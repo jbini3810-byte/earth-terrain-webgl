@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>지구 3D 지형 (WebGL)</title>
+<style>
+  body { margin: 0; font: 14px/1.5 system-ui, sans-serif; background: #0b0d12; color: #e6e8ee; }
+  main { display: flex; flex-wrap: wrap; gap: 16px; padding: 16px; }
+  canvas { width: min(720px, 100%); aspect-ratio: 1; background: #000; border-radius: 6px; }
+  #panel { flex: 1 1 260px; max-width: 360px; }
+  fieldset { border: 1px solid #2b3040; border-radius: 6px; margin: 0 0 12px; }
+  label { display: block; margin: 6px 0; }
+  input[type=range] { width: 100%; }
+  #status { white-space: pre-line; color: #9aa3b5; font-size: 13px; }
+  #status.error { color: #ff7b7b; }
+</style>
+</head>
+<body>
+<main>
+  <canvas id="gl" width="720" height="720"></canvas>
+  <div id="panel">
+    <fieldset>
+      <legend>회전</legend>
+      <label>자전 각 θ <span id="thetaVal">0</span>°
+        <input id="theta" type="range" min="0" max="360" step="1" value="0"></label>
+      <label><input id="tilt" type="checkbox" checked> 자전축 기울기 23.4°</label>
+    </fieldset>
+    <fieldset>
+      <legend>확인용</legend>
+      <label><input id="grid" type="checkbox" checked> 위경도 30° 격자</label>
+      <label>표시점 (위도,경도) <input id="marker" type="text" value="37.57,126.98" size="14"></label>
+    </fieldset>
+    <div id="status">준비 중…</div>
+  </div>
+</main>
+
+<script id="vs" type="x-shader/x-vertex">
+attribute vec3 aPosition;   // unit sphere, model space (규약 2절)
+attribute vec2 aUV;
+attribute vec3 aTangent;    // unit east, model space
+uniform mat4 uModel, uView, uProj;
+varying vec2 vUV;
+varying vec3 vModelPos, vNormalW, vTangentW, vPosW;
+void main() {
+  vec4 world = uModel * vec4(aPosition, 1.0);
+  vUV = aUV;
+  vModelPos = aPosition;
+  vPosW = world.xyz;
+  vNormalW = mat3(uModel) * aPosition;
+  vTangentW = mat3(uModel) * aTangent;
+  gl_Position = uProj * uView * world;
+}
+</script>
+
+<script id="fs" type="x-shader/x-fragment">
+precision highp float;
+uniform sampler2D uHeight;
+uniform vec3 uMarker;
+uniform float uMarkerOn, uGridOn;
+varying vec2 vUV;
+varying vec3 vModelPos, vNormalW, vTangentW, vPosW;
+
+// 규약 4절: q = R*256 + G, h = -11000 + q/65535*20000 [m]
+float heightAt(vec2 uv) {
+  vec4 t = texture2D(uHeight, uv);
+  float q = floor(t.r * 255.0 + 0.5) * 256.0 + floor(t.g * 255.0 + 0.5);
+  return -11000.0 + q / 65535.0 * 20000.0;
+}
+
+vec3 terrainColor(float h) {
+  if (h < 0.0) {
+    float d = clamp(-h / 6000.0, 0.0, 1.0);
+    return mix(vec3(0.24, 0.50, 0.77), vec3(0.03, 0.12, 0.33), d);
+  }
+  if (h < 300.0)  return mix(vec3(0.22, 0.49, 0.23), vec3(0.45, 0.65, 0.30), h / 300.0);
+  if (h < 1500.0) return mix(vec3(0.45, 0.65, 0.30), vec3(0.79, 0.69, 0.42), (h - 300.0) / 1200.0);
+  if (h < 3500.0) return mix(vec3(0.79, 0.69, 0.42), vec3(0.55, 0.42, 0.27), (h - 1500.0) / 2000.0);
+  return mix(vec3(0.55, 0.42, 0.27), vec3(0.95, 0.95, 0.95), clamp((h - 3500.0) / 1500.0, 0.0, 1.0));
+}
+
+void main() {
+  float h = heightAt(vUV);
+  vec3 color = terrainColor(h);
+
+  if (uGridOn > 0.5) {               // 30° graticule from uv (규약 3절)
+    float lon = vUV.x * 360.0 - 180.0, lat = 90.0 - vUV.y * 180.0;
+    vec2 g = abs(fract(vec2(lon, lat) / 30.0 + 0.5) - 0.5) * 30.0;
+    float w = 0.35;
+    if (g.x < w || g.y < w) color = mix(color, vec3(1.0), 0.45);
+    if (abs(lon) < w || abs(lat) < w) color = mix(color, vec3(1.0, 0.85, 0.2), 0.8); // 그리니치·적도
+  }
+  if (uMarkerOn > 0.5 && dot(normalize(vModelPos), uMarker) > cos(radians(1.2))) {
+    color = vec3(1.0, 0.1, 0.1);
+  }
+  gl_FragColor = vec4(color, 1.0);
+}
+</script>
+
+<script src="common/mat.js"></script>
+<script src="latlon.js"></script>
+<script src="earth.js"></script>
+</body>
+</html>
