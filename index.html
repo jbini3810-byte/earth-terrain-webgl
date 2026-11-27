@@ -48,6 +48,12 @@
       <label><input id="oceanSpec" type="checkbox" checked> 정반사는 바다에만</label>
     </fieldset>
     <fieldset>
+      <legend>지형 (범프 매핑)</legend>
+      <label><input id="bump" type="checkbox" checked> 범프 매핑 켜기</label>
+      <label>과장 배율 k <span id="bumpKVal">10</span>× (1 = 실제 기울기)
+        <input id="bumpK" type="range" min="0" max="40" step="1" value="10"></label>
+    </fieldset>
+    <fieldset>
       <legend>확인용</legend>
       <label><input id="grid" type="checkbox"> 위경도 30° 격자</label>
       <label>표시점 (위도,경도) <input id="marker" type="text" value="" size="14" placeholder="37.57,126.98"></label>
@@ -78,7 +84,10 @@ void main() {
 precision highp float;
 uniform sampler2D uHeight;
 uniform vec3 uMarker, uLightDir, uEye;
-uniform float uMarkerOn, uGridOn, uKa, uKd, uKs, uShininess, uOceanSpec;
+uniform float uMarkerOn, uGridOn, uKa, uKd, uKs, uShininess, uOceanSpec, uBumpOn, uBumpK;
+uniform vec2 uTexSize;      // (2048, 1024)
+uniform vec2 uProbeUV;      // 확인용: 이 uv의 높이를 화면 전체에 인코딩해 출력
+uniform float uProbeOn;
 varying vec2 vUV;
 varying vec3 vModelPos, vNormalW, vTangentW, vPosW;
 
@@ -100,17 +109,51 @@ vec3 terrainColor(float h) {
   return mix(vec3(0.55, 0.42, 0.27), vec3(0.95, 0.95, 0.95), clamp((h - 3500.0) / 1500.0, 0.0, 1.0));
 }
 
-// 4단계에서 범프 매핑으로 교체할 자리. 지금은 매끈한 구의 법선을 그대로 쓴다.
-vec3 shadingNormal(vec3 N) {
-  return N;
+// 텍셀 중심 4개를 높이(m)로 복원한 뒤 높이끼리 쌍선형 보간 (규약 6절, 채널 보간 금지)
+float heightBilinear(vec2 uv) {
+  vec2 p = uv * uTexSize - 0.5;
+  vec2 i0 = floor(p), f = p - i0;
+  vec2 c = (i0 + 0.5) / uTexSize, d = 1.0 / uTexSize;
+  float h00 = heightAt(c), h10 = heightAt(c + vec2(d.x, 0.0));
+  float h01 = heightAt(c + vec2(0.0, d.y)), h11 = heightAt(c + d);
+  return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
+}
+
+// ===== 범프 매핑 (규약 6절, 교안 10장 p29~33) =====
+// p' = p + d(u,v)·n 에서 n' ≈ n − k(∂h/∂east)T − k(∂h/∂north)B
+const float PI = 3.14159265358979;
+const float R_EARTH = 6371000.0;         // m. h도 m이므로 k = 1이 실제 기울기
+vec3 shadingNormal(vec3 N, vec3 Traw) {
+  vec3 T = normalize(Traw - dot(Traw, N) * N);   // 보간된 탄젠트를 N에 직교화
+  vec3 B = cross(N, T);                           // 북쪽 (T × B = N)
+  if (uBumpOn < 0.5) return N;
+
+  vec2 d = 1.0 / uTexSize;                        // 한 텍셀 간격
+  float dhdu = (heightBilinear(vUV + vec2(d.x, 0.0)) - heightBilinear(vUV - vec2(d.x, 0.0))) / (2.0 * d.x);
+  float dhdv = (heightBilinear(vUV + vec2(0.0, d.y)) - heightBilinear(vUV - vec2(0.0, d.y))) / (2.0 * d.y);
+
+  float dhdLambda = dhdu / (2.0 * PI);            // u = (λ + π) / 2π
+  float dhdPhi = -dhdv / PI;                      // v = (π/2 − φ) / π, v가 남쪽으로 커짐
+  float latDeg = 90.0 - 180.0 * vUV.y;            // φ는 uv에서 (world 좌표 사용 금지)
+  float cosPhi = max(cos(radians(latDeg)), 0.05);
+
+  float gradEast = dhdLambda / (R_EARTH * cosPhi);
+  float gradNorth = dhdPhi / R_EARTH;
+  float k = uBumpK * (1.0 - smoothstep(85.0, 88.0, abs(latDeg)));   // 극 근처는 서서히 끔
+  return normalize(N - k * gradEast * T - k * gradNorth * B);
 }
 
 void main() {
+  if (uProbeOn > 0.5) {                           // 확인용: 높이를 다시 16비트로 인코딩해 출력
+    float q = floor((heightAt(uProbeUV) + 11000.0) / 20000.0 * 65535.0 + 0.5);
+    gl_FragColor = vec4(floor(q / 256.0) / 255.0, mod(q, 256.0) / 255.0, 0.0, 1.0);
+    return;
+  }
   float h = heightAt(vUV);
   vec3 base = terrainColor(h);
 
   // world 좌표 조명 (규약 5절). Blinn-Phong.
-  vec3 N = shadingNormal(normalize(vNormalW));
+  vec3 N = shadingNormal(normalize(vNormalW), vTangentW);
   vec3 L = normalize(uLightDir);
   vec3 V = normalize(uEye - vPosW);
   vec3 H = normalize(L + V);

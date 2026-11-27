@@ -98,8 +98,8 @@ const LIGHT_ORBIT_DEG_PER_S = 15;
 function applyParams(params) {
   const set = (id, key = id) => { if (params.has(key)) ui(id).value = params.get(key); };
   const check = (id, key = id) => { if (params.has(key)) ui(id).checked = params.get(key) === '1'; };
-  ['theta', 'speed', 'light', 'lightElev', 'ka', 'kd', 'ks', 'marker'].forEach(id => set(id));
-  ['spin', 'tilt', 'lightAuto', 'grid', 'oceanSpec'].forEach(id => check(id));
+  ['theta', 'speed', 'light', 'lightElev', 'ka', 'kd', 'ks', 'marker', 'bumpK'].forEach(id => set(id));
+  ['spin', 'tilt', 'lightAuto', 'grid', 'oceanSpec', 'bump'].forEach(id => check(id));
   if (params.get('dir') === '-1') document.querySelector('input[name=dir][value="-1"]').checked = true;
   if (params.get('still') === '1') {
     document.body.classList.add('still');
@@ -141,6 +141,24 @@ async function main() {
   gl.uniformMatrix4fv(U('uProj'), false, Mat.perspective(45, canvas.width / canvas.height, 0.1, 10));
   gl.uniform3fv(U('uEye'), EYE);
   gl.uniform1f(U('uShininess'), 40);
+  gl.uniform2f(U('uTexSize'), img.width, img.height);
+
+  // 확인용 ?probe=위도,경도 : 셰이더가 읽은 높이를 다시 인코딩해 그리고 픽셀로 읽어 m로 복원한다.
+  const probe = parseMarker(new URLSearchParams(location.search).get('probe') || '');
+  if (probe) {
+    gl.uniform2fv(U('uProbeUV'), uvFromLatLon(probe[0], probe[1]));
+    gl.uniform1f(U('uProbeOn'), 1);
+    gl.uniformMatrix4fv(U('uModel'), false, Mat.identity());
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.drawElements(gl.TRIANGLES, sphere.indices.length, gl.UNSIGNED_SHORT, 0);
+    const px = new Uint8Array(4);
+    gl.readPixels(canvas.width / 2, canvas.height / 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const metres = -11000 + (px[0] * 256 + px[1]) / 65535 * 20000;
+    window.__earth = { probe: { lat: probe[0], lon: probe[1], uv: uvFromLatLon(probe[0], probe[1]), rgb: [px[0], px[1]], metres } };
+    setStatus(`probe ${probe.join(', ')} → ${metres.toFixed(1)} m (R=${px[0]}, G=${px[1]})`);
+    document.body.dataset.ready = '1';
+    return;
+  }
 
   const nVerts = sphere.positions.length / 3, nTris = sphere.indices.length / 3;
   const state = window.__earth = { theta: Number(ui('theta').value), lightAz: Number(ui('light').value),
@@ -172,6 +190,9 @@ async function main() {
     gl.uniform1f(U('uKs'), Number(ui('ks').value));
     gl.uniform1f(U('uOceanSpec'), ui('oceanSpec').checked ? 1 : 0);
     gl.uniform1f(U('uGridOn'), ui('grid').checked ? 1 : 0);
+    const bumpOn = ui('bump').checked, bumpK = Number(ui('bumpK').value);
+    gl.uniform1f(U('uBumpOn'), bumpOn ? 1 : 0);
+    gl.uniform1f(U('uBumpK'), bumpK);
     const marker = parseMarker(ui('marker').value);
     gl.uniform1f(U('uMarkerOn'), marker ? 1 : 0);
     if (marker) gl.uniform3fv(U('uMarker'), positionFromLatLon(marker[0], marker[1]));
@@ -186,13 +207,15 @@ async function main() {
 
     for (const [id, v] of [['thetaVal', Math.round(state.theta)], ['speedVal', speed], ['lightVal', Math.round(state.lightAz)],
                            ['lightElevVal', elev], ['kaVal', Number(ui('ka').value).toFixed(2)],
-                           ['kdVal', Number(ui('kd').value).toFixed(2)], ['ksVal', Number(ui('ks').value).toFixed(2)]]) {
+                           ['kdVal', Number(ui('kd').value).toFixed(2)], ['ksVal', Number(ui('ks').value).toFixed(2)],
+                           ['bumpKVal', bumpK]]) {
       ui(id).textContent = v;
     }
     const spinText = ui('spin').checked ? (dir > 0 ? `정방향 ${speed}°/초` : `역방향 ${speed}°/초`) : '정지';
     setStatus(`정점 ${nVerts.toLocaleString()}개 · 삼각형 ${nTris.toLocaleString()}개 · ${state.fps.toFixed(0)} FPS\n` +
               `자전 ${spinText} · 각 ${Math.round(state.theta)}° · 기울기 ${tiltOn ? TILT_DEG : 0}°\n` +
               `광원 방위 ${Math.round(state.lightAz)}° 고도 ${elev}°${ui('lightAuto').checked ? ' (자동 공전)' : ''}` +
+              `\n범프 ${bumpOn ? `켜짐 k=${bumpK}` : '꺼짐'}` +
               (marker ? `\n표시점 ${marker.join(', ')}` : ''));
     state.ready = true;
     document.body.dataset.ready = '1';
