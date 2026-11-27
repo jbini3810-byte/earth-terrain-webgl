@@ -7,7 +7,10 @@
 <style>
   body { margin: 0; font: 14px/1.5 system-ui, sans-serif; background: #0b0d12; color: #e6e8ee; }
   main { display: flex; flex-wrap: wrap; gap: 16px; padding: 16px; }
-  canvas { width: min(720px, 100%); aspect-ratio: 1; background: #000; border-radius: 6px; }
+  main { align-items: flex-start; }
+  /* 정사각형 유지: flex에서 세로로 늘어나지 않게 하고, 화면 높이 안에 들어오게 한다 */
+  canvas { width: min(720px, 100%, calc(100vh - 32px)); height: auto; aspect-ratio: 1 / 1;
+           align-self: flex-start; flex: 0 0 auto; background: #000; border-radius: 6px; }
   #panel { flex: 1 1 260px; max-width: 360px; }
   fieldset { border: 1px solid #2b3040; border-radius: 6px; margin: 0 0 12px; }
   label { display: block; margin: 6px 0; }

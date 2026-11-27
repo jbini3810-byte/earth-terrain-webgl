@@ -138,7 +138,15 @@ async function main() {
   gl.enable(gl.CULL_FACE);
   gl.clearColor(0, 0, 0, 1);
   gl.uniformMatrix4fv(U('uView'), false, Mat.lookAt(EYE, [0, 0, 0], [0, 1, 0]));
-  gl.uniformMatrix4fv(U('uProj'), false, Mat.perspective(45, canvas.width / canvas.height, 0.1, 10));
+  // 화면에 보이는 크기에 맞춰 그리기 해상도·뷰포트·투영 비율을 맞춘다 (창 크기·전체화면 변경 대응)
+  function fitCanvas() {
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.max(1, Math.round(canvas.clientWidth * dpr)), h = Math.max(1, Math.round(canvas.clientHeight * dpr));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.uniformMatrix4fv(U('uProj'), false, Mat.perspective(45, canvas.width / canvas.height, 0.1, 10));
+  }
+  fitCanvas();
   gl.uniform3fv(U('uEye'), EYE);
   gl.uniform1f(U('uShininess'), 40);
   gl.uniform2f(U('uTexSize'), img.width, img.height);
@@ -191,6 +199,7 @@ async function main() {
 
   function frame(now) {
     const dt = last === null ? 0 : (now - last) / 1000;
+    fitCanvas();
     last = now;
     const dir = Number(document.querySelector('input[name=dir]:checked').value);
     const speed = Number(ui('speed').value);
