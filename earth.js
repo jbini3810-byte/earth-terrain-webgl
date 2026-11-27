@@ -144,7 +144,31 @@ async function main() {
   gl.uniform2f(U('uTexSize'), img.width, img.height);
 
   // 확인용 ?probe=위도,경도 : 셰이더가 읽은 높이를 다시 인코딩해 그리고 픽셀로 읽어 m로 복원한다.
-  const probe = parseMarker(new URLSearchParams(location.search).get('probe') || '');
+  const search = new URLSearchParams(location.search);
+  const probe = parseMarker(search.get('probe') || '');
+  const probeN = parseMarker(search.get('probeNormal') || '');
+  if (probeN) {   // ?probeNormal=위도,경도&bump=1&bumpK=k : 범프 법선과 원래 법선의 차이를 읽는다
+    const [lat, lon] = probeN, l = lon * Math.PI / 180;
+    const N = positionFromLatLon(lat, lon), T = [Math.cos(l), 0, -Math.sin(l)];
+    gl.uniform2fv(U('uProbeUV'), uvFromLatLon(lat, lon));
+    gl.uniform3fv(U('uProbeN'), N);
+    gl.uniform3fv(U('uProbeT'), T);
+    gl.uniform1f(U('uBumpOn'), ui('bump').checked ? 1 : 0);
+    gl.uniform1f(U('uBumpK'), Number(ui('bumpK').value));
+    gl.uniform1f(U('uProbeOn'), 2);
+    gl.uniform1f(U('uPoleFadeOff'), search.get('poleFade') === '0' ? 1 : 0);
+    gl.uniformMatrix4fv(U('uModel'), false, Mat.identity());
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.drawElements(gl.TRIANGLES, sphere.indices.length, gl.UNSIGNED_SHORT, 0);
+    const px = new Uint8Array(4);
+    gl.readPixels(canvas.width / 2, canvas.height / 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const n2 = [0, 1, 2].map(i => px[i] / 255 * 2 - 1);
+    const tiltDeg = Math.acos(Math.min(1, n2.reduce((s, x, i) => s + x * N[i], 0) / Math.hypot(...n2))) * 180 / Math.PI;
+    window.__earth = { probeNormal: { lat, lon, k: Number(ui('bumpK').value), rgb: [...px.slice(0, 3)], tiltDeg } };
+    setStatus(`probeNormal ${lat}, ${lon} k=${ui('bumpK').value} → 법선 기울기 ${tiltDeg.toFixed(2)}°`);
+    document.body.dataset.ready = '1';
+    return;
+  }
   if (probe) {
     gl.uniform2fv(U('uProbeUV'), uvFromLatLon(probe[0], probe[1]));
     gl.uniform1f(U('uProbeOn'), 1);

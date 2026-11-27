@@ -87,7 +87,9 @@ uniform vec3 uMarker, uLightDir, uEye;
 uniform float uMarkerOn, uGridOn, uKa, uKd, uKs, uShininess, uOceanSpec, uBumpOn, uBumpK;
 uniform vec2 uTexSize;      // (2048, 1024)
 uniform vec2 uProbeUV;      // 확인용: 이 uv의 높이를 화면 전체에 인코딩해 출력
-uniform float uProbeOn;
+uniform float uProbeOn;       // 1 = 높이 출력, 2 = 교란 법선 출력
+uniform vec3 uProbeN, uProbeT; // 확인용: 모델 좌표의 법선·동쪽 탄젠트
+uniform float uPoleFadeOff;    // 확인용: 1이면 극 감쇠를 끈다 (?poleFade=0, 대조 실험 전용)
 varying vec2 vUV;
 varying vec3 vModelPos, vNormalW, vTangentW, vPosW;
 
@@ -123,27 +125,32 @@ float heightBilinear(vec2 uv) {
 // p' = p + d(u,v)·n 에서 n' ≈ n − k(∂h/∂east)T − k(∂h/∂north)B
 const float PI = 3.14159265358979;
 const float R_EARTH = 6371000.0;         // m. h도 m이므로 k = 1이 실제 기울기
-vec3 shadingNormal(vec3 N, vec3 Traw) {
+vec3 shadingNormal(vec3 N, vec3 Traw, vec2 uv) {
   vec3 T = normalize(Traw - dot(Traw, N) * N);   // 보간된 탄젠트를 N에 직교화
   vec3 B = cross(N, T);                           // 북쪽 (T × B = N)
   if (uBumpOn < 0.5) return N;
 
   vec2 d = 1.0 / uTexSize;                        // 한 텍셀 간격
-  float dhdu = (heightBilinear(vUV + vec2(d.x, 0.0)) - heightBilinear(vUV - vec2(d.x, 0.0))) / (2.0 * d.x);
-  float dhdv = (heightBilinear(vUV + vec2(0.0, d.y)) - heightBilinear(vUV - vec2(0.0, d.y))) / (2.0 * d.y);
+  float dhdu = (heightBilinear(uv + vec2(d.x, 0.0)) - heightBilinear(uv - vec2(d.x, 0.0))) / (2.0 * d.x);
+  float dhdv = (heightBilinear(uv + vec2(0.0, d.y)) - heightBilinear(uv - vec2(0.0, d.y))) / (2.0 * d.y);
 
   float dhdLambda = dhdu / (2.0 * PI);            // u = (λ + π) / 2π
   float dhdPhi = -dhdv / PI;                      // v = (π/2 − φ) / π, v가 남쪽으로 커짐
-  float latDeg = 90.0 - 180.0 * vUV.y;            // φ는 uv에서 (world 좌표 사용 금지)
+  float latDeg = 90.0 - 180.0 * uv.y;            // φ는 uv에서 (world 좌표 사용 금지)
   float cosPhi = max(cos(radians(latDeg)), 0.05);
 
   float gradEast = dhdLambda / (R_EARTH * cosPhi);
   float gradNorth = dhdPhi / R_EARTH;
-  float k = uBumpK * (1.0 - smoothstep(85.0, 88.0, abs(latDeg)));   // 극 근처는 서서히 끔
+  float fade = (uPoleFadeOff > 0.5) ? 1.0 : 1.0 - smoothstep(85.0, 88.0, abs(latDeg));
+  float k = uBumpK * fade;                        // 극 근처는 서서히 끔 (85°~88°)
   return normalize(N - k * gradEast * T - k * gradNorth * B);
 }
 
 void main() {
+  if (uProbeOn > 1.5) {                           // 확인용: 교란 법선을 (n*0.5+0.5)로 출력
+    gl_FragColor = vec4(shadingNormal(uProbeN, uProbeT, uProbeUV) * 0.5 + 0.5, 1.0);
+    return;
+  }
   if (uProbeOn > 0.5) {                           // 확인용: 높이를 다시 16비트로 인코딩해 출력
     float q = floor((heightAt(uProbeUV) + 11000.0) / 20000.0 * 65535.0 + 0.5);
     gl_FragColor = vec4(floor(q / 256.0) / 255.0, mod(q, 256.0) / 255.0, 0.0, 1.0);
@@ -153,7 +160,7 @@ void main() {
   vec3 base = terrainColor(h);
 
   // world 좌표 조명 (규약 5절). Blinn-Phong.
-  vec3 N = shadingNormal(normalize(vNormalW), vTangentW);
+  vec3 N = shadingNormal(normalize(vNormalW), vTangentW, vUV);
   vec3 L = normalize(uLightDir);
   vec3 V = normalize(uEye - vPosW);
   vec3 H = normalize(L + V);
