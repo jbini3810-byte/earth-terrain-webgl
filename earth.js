@@ -95,6 +95,10 @@ async function main() {
   const canvas = ui('gl');
   const gl = canvas.getContext('webgl');
   if (!gl) throw new Error('이 브라우저에서 WebGL을 사용할 수 없습니다.');
+  // 규약 4절: 16비트 높이 복원에는 단편 셰이더 highp가 필요하다.
+  if (gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT).precision === 0) {
+    throw new Error('이 기기의 단편 셰이더가 highp float를 지원하지 않아 높이를 정확히 복원할 수 없습니다.');
+  }
 
   const params = new URLSearchParams(location.search);
   if (params.has('marker')) ui('marker').value = params.get('marker');
