@@ -14,6 +14,7 @@
   input[type=range] { width: 100%; }
   #status { white-space: pre-line; color: #9aa3b5; font-size: 13px; }
   #status.error { color: #ff7b7b; }
+  body.still #panel { display: none; }
 </style>
 </head>
 <body>
@@ -21,15 +22,35 @@
   <canvas id="gl" width="720" height="720"></canvas>
   <div id="panel">
     <fieldset>
-      <legend>회전</legend>
+      <legend>자전</legend>
+      <label><input id="spin" type="checkbox" checked> 자전 재생</label>
+      <label><input name="dir" type="radio" value="1" checked> 정방향(서→동)
+             <input name="dir" type="radio" value="-1"> 역방향</label>
+      <label>속도 <span id="speedVal">20</span>°/초
+        <input id="speed" type="range" min="0" max="90" step="1" value="20"></label>
       <label>자전 각 θ <span id="thetaVal">0</span>°
         <input id="theta" type="range" min="0" max="360" step="1" value="0"></label>
       <label><input id="tilt" type="checkbox" checked> 자전축 기울기 23.4°</label>
     </fieldset>
     <fieldset>
+      <legend>조명</legend>
+      <label><input id="lightAuto" type="checkbox"> 광원 자동 공전</label>
+      <label>광원 방위각 <span id="lightVal">30</span>°
+        <input id="light" type="range" min="0" max="360" step="1" value="30"></label>
+      <label>광원 고도각 <span id="lightElevVal">15</span>°
+        <input id="lightElev" type="range" min="-60" max="60" step="1" value="15"></label>
+      <label>주변광 <span id="kaVal">0.08</span>
+        <input id="ka" type="range" min="0" max="0.5" step="0.01" value="0.08"></label>
+      <label>확산광 <span id="kdVal">1.00</span>
+        <input id="kd" type="range" min="0" max="1.5" step="0.01" value="1"></label>
+      <label>정반사 <span id="ksVal">0.35</span>
+        <input id="ks" type="range" min="0" max="1" step="0.01" value="0.35"></label>
+      <label><input id="oceanSpec" type="checkbox" checked> 정반사는 바다에만</label>
+    </fieldset>
+    <fieldset>
       <legend>확인용</legend>
-      <label><input id="grid" type="checkbox" checked> 위경도 30° 격자</label>
-      <label>표시점 (위도,경도) <input id="marker" type="text" value="37.57,126.98" size="14"></label>
+      <label><input id="grid" type="checkbox"> 위경도 30° 격자</label>
+      <label>표시점 (위도,경도) <input id="marker" type="text" value="" size="14" placeholder="37.57,126.98"></label>
     </fieldset>
     <div id="status">준비 중…</div>
   </div>
@@ -56,8 +77,8 @@ void main() {
 <script id="fs" type="x-shader/x-fragment">
 precision highp float;
 uniform sampler2D uHeight;
-uniform vec3 uMarker;
-uniform float uMarkerOn, uGridOn;
+uniform vec3 uMarker, uLightDir, uEye;
+uniform float uMarkerOn, uGridOn, uKa, uKd, uKs, uShininess, uOceanSpec;
 varying vec2 vUV;
 varying vec3 vModelPos, vNormalW, vTangentW, vPosW;
 
@@ -79,9 +100,24 @@ vec3 terrainColor(float h) {
   return mix(vec3(0.55, 0.42, 0.27), vec3(0.95, 0.95, 0.95), clamp((h - 3500.0) / 1500.0, 0.0, 1.0));
 }
 
+// 4단계에서 범프 매핑으로 교체할 자리. 지금은 매끈한 구의 법선을 그대로 쓴다.
+vec3 shadingNormal(vec3 N) {
+  return N;
+}
+
 void main() {
   float h = heightAt(vUV);
-  vec3 color = terrainColor(h);
+  vec3 base = terrainColor(h);
+
+  // world 좌표 조명 (규약 5절). Blinn-Phong.
+  vec3 N = shadingNormal(normalize(vNormalW));
+  vec3 L = normalize(uLightDir);
+  vec3 V = normalize(uEye - vPosW);
+  vec3 H = normalize(L + V);
+  float diff = max(dot(N, L), 0.0);
+  float spec = diff > 0.0 ? pow(max(dot(N, H), 0.0), uShininess) : 0.0;
+  float specMask = (uOceanSpec > 0.5) ? step(h, 0.0) : 1.0;
+  vec3 color = base * (uKa + uKd * diff) + vec3(uKs * spec * specMask);
 
   if (uGridOn > 0.5) {               // 30° graticule from uv (규약 3절)
     float lon = vUV.x * 360.0 - 180.0, lat = 90.0 - vUV.y * 180.0;
@@ -99,6 +135,7 @@ void main() {
 
 <script src="common/mat.js"></script>
 <script src="latlon.js"></script>
+<script src="motion.js"></script>
 <script src="earth.js"></script>
 </body>
 </html>

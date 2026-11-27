@@ -91,18 +91,32 @@ function parseMarker(text) {
   return m.length === 2 && m.every(Number.isFinite) && Math.abs(m[0]) <= 90 && Math.abs(m[1]) <= 180 ? m : null;
 }
 
+const EYE = [0, 0, 3.2];
+const LIGHT_ORBIT_DEG_PER_S = 15;
+
+// URL 매개변수로 조작 상태를 정한다 (캡처 재현용). still=1이면 패널을 숨기고 애니메이션을 멈춘다.
+function applyParams(params) {
+  const set = (id, key = id) => { if (params.has(key)) ui(id).value = params.get(key); };
+  const check = (id, key = id) => { if (params.has(key)) ui(id).checked = params.get(key) === '1'; };
+  ['theta', 'speed', 'light', 'lightElev', 'ka', 'kd', 'ks', 'marker'].forEach(id => set(id));
+  ['spin', 'tilt', 'lightAuto', 'grid', 'oceanSpec'].forEach(id => check(id));
+  if (params.get('dir') === '-1') document.querySelector('input[name=dir][value="-1"]').checked = true;
+  if (params.get('still') === '1') {
+    document.body.classList.add('still');
+    ui('spin').checked = false;
+    ui('lightAuto').checked = false;
+  }
+}
+
 async function main() {
   const canvas = ui('gl');
-  const gl = canvas.getContext('webgl');
+  const gl = canvas.getContext('webgl', { preserveDrawingBuffer: true });
   if (!gl) throw new Error('이 브라우저에서 WebGL을 사용할 수 없습니다.');
   // 규약 4절: 16비트 높이 복원에는 단편 셰이더 highp가 필요하다.
   if (gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT).precision === 0) {
     throw new Error('이 기기의 단편 셰이더가 highp float를 지원하지 않아 높이를 정확히 복원할 수 없습니다.');
   }
-
-  const params = new URLSearchParams(location.search);
-  if (params.has('marker')) ui('marker').value = params.get('marker');
-  if (params.has('theta')) ui('theta').value = params.get('theta');
+  applyParams(new URLSearchParams(location.search));
 
   const sphere = buildSphere(N_LON, N_LAT);
   const program = makeProgram(gl);
@@ -123,33 +137,71 @@ async function main() {
   gl.enable(gl.DEPTH_TEST);
   gl.enable(gl.CULL_FACE);
   gl.clearColor(0, 0, 0, 1);
-  const view = Mat.lookAt([0, 0, 3.2], [0, 0, 0], [0, 1, 0]);
-  const proj = Mat.perspective(45, canvas.width / canvas.height, 0.1, 10);
-  gl.uniformMatrix4fv(U('uView'), false, view);
-  gl.uniformMatrix4fv(U('uProj'), false, proj);
+  gl.uniformMatrix4fv(U('uView'), false, Mat.lookAt(EYE, [0, 0, 0], [0, 1, 0]));
+  gl.uniformMatrix4fv(U('uProj'), false, Mat.perspective(45, canvas.width / canvas.height, 0.1, 10));
+  gl.uniform3fv(U('uEye'), EYE);
+  gl.uniform1f(U('uShininess'), 40);
 
   const nVerts = sphere.positions.length / 3, nTris = sphere.indices.length / 3;
+  const state = window.__earth = { theta: Number(ui('theta').value), lightAz: Number(ui('light').value),
+                                   frames: 0, fps: 0, ready: false };
+  let last = null, fpsStart = null, fpsFrames = 0;
 
-  function draw() {
-    const theta = Number(ui('theta').value);
-    ui('thetaVal').textContent = theta;
-    let model = Mat.rotateY(theta);
-    if (ui('tilt').checked) model = Mat.multiply(Mat.rotateZ(TILT_DEG), model);
+  function frame(now) {
+    const dt = last === null ? 0 : (now - last) / 1000;
+    last = now;
+    const dir = Number(document.querySelector('input[name=dir]:checked').value);
+    const speed = Number(ui('speed').value);
+    if (ui('spin').checked) {
+      state.theta = advanceAngle(state.theta, dir, speed, dt);
+      ui('theta').value = Math.round(state.theta);
+    }
+    if (ui('lightAuto').checked) {
+      state.lightAz = advanceAngle(state.lightAz, 1, LIGHT_ORBIT_DEG_PER_S, dt);
+      ui('light').value = Math.round(state.lightAz);
+    }
+    const tiltOn = ui('tilt').checked;
+    let model = Mat.rotateY(state.theta);
+    if (tiltOn) model = Mat.multiply(Mat.rotateZ(TILT_DEG), model);
     gl.uniformMatrix4fv(U('uModel'), false, model);
-    gl.uniform1f(U('uGridOn'), ui('grid').checked ? 1 : 0);
 
+    const elev = Number(ui('lightElev').value);
+    gl.uniform3fv(U('uLightDir'), lightDirection(state.lightAz, elev));
+    gl.uniform1f(U('uKa'), Number(ui('ka').value));
+    gl.uniform1f(U('uKd'), Number(ui('kd').value));
+    gl.uniform1f(U('uKs'), Number(ui('ks').value));
+    gl.uniform1f(U('uOceanSpec'), ui('oceanSpec').checked ? 1 : 0);
+    gl.uniform1f(U('uGridOn'), ui('grid').checked ? 1 : 0);
     const marker = parseMarker(ui('marker').value);
     gl.uniform1f(U('uMarkerOn'), marker ? 1 : 0);
     if (marker) gl.uniform3fv(U('uMarker'), positionFromLatLon(marker[0], marker[1]));
 
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.drawElements(gl.TRIANGLES, sphere.indices.length, gl.UNSIGNED_SHORT, 0);
-    setStatus(`정점 ${nVerts.toLocaleString()}개 · 삼각형 ${nTris.toLocaleString()}개\n` +
-              `자전 각 ${theta}° · 기울기 ${ui('tilt').checked ? TILT_DEG : 0}°\n` +
-              `표시점 ${marker ? marker.join(', ') : '입력 형식 오류'}`);
+
+    if (fpsStart === null) fpsStart = now;
+    fpsFrames++;
+    if (now - fpsStart >= 1000) { state.fps = fpsFrames * 1000 / (now - fpsStart); fpsStart = now; fpsFrames = 0; }
+    state.frames++;
+
+    for (const [id, v] of [['thetaVal', Math.round(state.theta)], ['speedVal', speed], ['lightVal', Math.round(state.lightAz)],
+                           ['lightElevVal', elev], ['kaVal', Number(ui('ka').value).toFixed(2)],
+                           ['kdVal', Number(ui('kd').value).toFixed(2)], ['ksVal', Number(ui('ks').value).toFixed(2)]]) {
+      ui(id).textContent = v;
+    }
+    const spinText = ui('spin').checked ? (dir > 0 ? `정방향 ${speed}°/초` : `역방향 ${speed}°/초`) : '정지';
+    setStatus(`정점 ${nVerts.toLocaleString()}개 · 삼각형 ${nTris.toLocaleString()}개 · ${state.fps.toFixed(0)} FPS\n` +
+              `자전 ${spinText} · 각 ${Math.round(state.theta)}° · 기울기 ${tiltOn ? TILT_DEG : 0}°\n` +
+              `광원 방위 ${Math.round(state.lightAz)}° 고도 ${elev}°${ui('lightAuto').checked ? ' (자동 공전)' : ''}` +
+              (marker ? `\n표시점 ${marker.join(', ')}` : ''));
+    state.ready = true;
+    document.body.dataset.ready = '1';
+    requestAnimationFrame(frame);
   }
-  for (const id of ['theta', 'tilt', 'grid', 'marker']) ui(id).addEventListener('input', draw);
-  draw();
+  // 슬라이더를 직접 움직이면 그 값을 현재 상태로 삼는다.
+  ui('theta').addEventListener('input', () => { state.theta = Number(ui('theta').value); });
+  ui('light').addEventListener('input', () => { state.lightAz = Number(ui('light').value); });
+  requestAnimationFrame(frame);
 }
 
 main().catch(e => { console.error(e); setStatus(e.message, true); });
